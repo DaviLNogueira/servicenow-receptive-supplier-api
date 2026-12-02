@@ -19,13 +19,19 @@ class Settings(BaseSettings):
     def SERVICENOW_PUBLIC_KEY(self) -> str:
         """
         Retorna a chave pública tratando eventuais quebras de linha codificadas como '\\n'
-        no painel de Variáveis de Ambiente da Vercel.
+        no painel de Variáveis de Ambiente da Vercel e limpando aspas espúrias.
         """
-        if not self.SERVICENOW_PUBLIC_KEY_RAW.strip():
+        # Tenta ler do Pydantic ou direto do os.getenv como fallback
+        raw_key = self.SERVICENOW_PUBLIC_KEY_RAW or os.getenv("SERVICENOW_PUBLIC_KEY_RAW", "")
+
+        if not raw_key.strip():
             raise ValueError(
                 "A variável de ambiente SERVICENOW_PUBLIC_KEY_RAW não foi configurada ou está vazia."
             )
-        return self.SERVICENOW_PUBLIC_KEY_RAW.replace("\\n", "\n")
+
+        # Remove aspas externas (caso tenham sido coladas no painel) e substitui \n por quebra de linha real
+        cleaned_key = raw_key.strip().strip('"').strip("'")
+        return cleaned_key.replace("\\n", "\n")
 
     class Config:
         env_file = ".env"
