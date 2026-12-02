@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     SERVICENOW_PUBLIC_KEY_PATH: str = "public.pem"
     EXPECTED_ISSUER: str = "servicenow_client_id"
     EXPECTED_AUDIENCE: str = "https://sua-api-python.com/oauth/token"
+    EXPECTED_SUB: str = "servicenow_user"  # Identificador esperado do usuário/sistema (sub)
 
     JWT_SECRET_KEY: str = " "
     JWT_ALGORITHM: str = "HS256"
