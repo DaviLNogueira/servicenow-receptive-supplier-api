@@ -1,17 +1,29 @@
 from datetime import datetime
-
-from fastapi import FastAPI, Depends, HTTPException, status
-from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any
-from app.security import verify_servicenow_auth
-from datetime import datetime
 from typing import List, Optional, Any
+from fastapi import FastAPI, Depends, Form, HTTPException, status
+from pydantic import BaseModel, Field
+
+from app.security import (
+    validate_servicenow_jwt_assertion,
+    create_access_token,
+    verify_bearer_access_token
+)
+from app.config import settings
 
 app = FastAPI(
     title="API Receptiva do Fornecedor Externo",
     description="Endpoint receptivo para receber chamados e atualizações originados na ferramenta ServiceNow.",
     version="1.0.0"
 )
+
+# -------------------------------------------------------------------
+# Modelos Pydantic para Autenticação
+# -------------------------------------------------------------------
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "Bearer"
+    expires_in: int
 
 # -------------------------------------------------------------------
 # Modelos Pydantic (Validação das requisições enviadas pelo ServiceNow)
@@ -99,6 +111,8 @@ class ServiceNowReceivePayload(BaseModel):
             }
         }
     }
+
+
 class ServiceNowUpdatePayload(BaseModel):
     """
     Modelo Pydantic mapeado para o PATCH de atualização enviado pelo fornecedor/ServiceNow.
@@ -137,24 +151,74 @@ class ServiceNowUpdatePayload(BaseModel):
     )
 
 # -------------------------------------------------------------------
-# Endpoints Receptivos (ServiceNow chamando a API do Fornecedor)
+# Endpoint de Autenticação (Handshake OAuth 2.0 JWT Bearer)
+# -------------------------------------------------------------------
+
+@app.post(
+    "/api/v1/oauth/token",
+    response_model=TokenResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Emissão de Access Token via Assertion JWT",
+    tags=["Autenticacao OAuth2"]
+)
+async def issue_access_token(
+    grant_type: str = Form(...),
+    assertion: str = Form(...)
+):
+    """
+    Handshake OAuth 2.0 JWT Bearer:
+    1. O ServiceNow envia a assertion (JWT) assinada com a chave privada dele.
+    2. A API valida o JWT utilizando a chave pública do ServiceNow.
+    3. Retorna um Access Token de sessão para as próximas requisições.
+    """
+    if grant_type != "urn:ietf:params:oauth:grant-type:jwt-bearer":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="grant_type inválido. Esperado 'urn:ietf:params:oauth:grant-type:jwt-bearer'."
+        )
+
+    # Valida a assinatura do JWT autoassinado do ServiceNow usando a Chave Pública
+    jwt_claims = validate_servicenow_jwt_assertion(assertion)
+
+    # Gera o token de acesso de sessão
+    client_sub = jwt_claims.get("sub", "servicenow_user")
+    access_token = create_access_token(data={"sub": client_sub, "iss": "receptive_supplier_api"})
+
+    return TokenResponse(
+        access_token=access_token,
+        token_type="Bearer",
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    )
+
+
+# -------------------------------------------------------------------
+# Endpoints Receptivos Protegidos por Token Bearer
 # -------------------------------------------------------------------
 
 @app.post(
     "/api/v1/requisicoes",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(verify_servicenow_auth)],
+    dependencies=[Depends(verify_bearer_access_token)],
     summary="1. Receber Novo Chamado do ServiceNow",
     tags=["Integracao ServiceNow Receptiva"]
 )
-async def receive_from_servicenow(payload: ServiceNowReceivePayload):
+async def receive_from_servicenow(
+        payload: ServiceNowReceivePayload,
+        token_claims: dict = Depends(verify_bearer_access_token)
+):
+    """
+    ENDPOINT RECEPTIVO (POST):
+    Recebe novos chamados vindos do ServiceNow. Exige Access Token válido.
+    """
     numero_registro = payload.record_number  # ex: "SCTASK0012345"
     tabela_origem = payload.source_table  # ex: "sc_task"
     ritm_associada = payload.ritm  # ex: "RITM0045678"
     tipo_evento = payload.event_type  # ex: "record.assigned"
 
+    # Identificador do cliente extraído do token (opcional)
+    usuario_autenticado = token_claims.get("sub", "servicenow_user")
+
     # Exemplo de lógica interna do fornecedor:
-    # Salvar no banco local usando record_number e event_id para evitar duplicidade (Idempotência)
     local_ticket_id = f"FORN-{numero_registro}"
 
     return {
@@ -162,25 +226,27 @@ async def receive_from_servicenow(payload: ServiceNowReceivePayload):
         "message": f"Evento '{tipo_evento}' recebido com sucesso no sistema do fornecedor",
         "event_id": payload.event_id,
         "record_number": numero_registro,
-        "local_supplier_id": local_ticket_id
+        "local_supplier_id": local_ticket_id,
+        "authenticated_user": usuario_autenticado
     }
+
 
 @app.patch(
     "/api/v1/{table}/{record_number}",
     status_code=status.HTTP_200_OK,
-    dependencies=[Depends(verify_servicenow_auth)],
-    summary="Atualizar Tarefa/Registro no ServiceNow"
+    dependencies=[Depends(verify_bearer_access_token)],
+    summary="Atualizar Tarefa/Registro no ServiceNow",
+    tags=["Integracao ServiceNow Receptiva"]
 )
 async def update_servicenow_record(
-    table: str,
-    record_number: str,
-    payload: ServiceNowUpdatePayload
+        table: str,
+        record_number: str,
+        payload: ServiceNowUpdatePayload,
+        token_claims: dict = Depends(verify_bearer_access_token)
 ):
-
-    #TODO:enviar dados a caixa aqui invés de dar um return
     """
     ENDPOINT RECEPTIVO (PATCH):
-    Atualiza uma tarefa/registro com base na tabela ({table}) e número do registro ({record_number}).
+    Atualiza uma tarefa/registro no sistema do fornecedor. Exige Access Token válido.
     """
     return {
         "status": "success",
@@ -189,5 +255,6 @@ async def update_servicenow_record(
         "record_number": record_number,
         "event_id": payload.event_id,
         "supplier_ticket": payload.supplier_ticket,
-        "state": payload.state
+        "state": payload.state,
+        "authenticated_user": token_claims.get("sub")
     }
