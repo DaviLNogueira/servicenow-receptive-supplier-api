@@ -3,10 +3,10 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    # Campo antigo preservado para compatibilidade com o .env existente
+    # Conteúdo bruto da chave pública vindo da variável de ambiente na Vercel
+    SERVICENOW_PUBLIC_KEY_RAW: str = ""
 
-    # Novas configurações para OAuth 2.0 JWT Bearer
-    SERVICENOW_PUBLIC_KEY_PATH: str = "public.pem"
+    # Configurações para OAuth 2.0 JWT Bearer
     EXPECTED_ISSUER: str = "servicenow_client_id"
     EXPECTED_AUDIENCE: str = "https://sua-api-python.com/oauth/token"
     EXPECTED_SUB: str = "servicenow_user"  # Identificador esperado do usuário/sistema (sub)
@@ -17,10 +17,15 @@ class Settings(BaseSettings):
 
     @property
     def SERVICENOW_PUBLIC_KEY(self) -> str:
-        if not os.path.exists(self.SERVICENOW_PUBLIC_KEY_PATH):
-            raise FileNotFoundError(f"Chave pública não encontrada em: {self.SERVICENOW_PUBLIC_KEY_PATH}")
-        with open(self.SERVICENOW_PUBLIC_KEY_PATH, "r") as f:
-            return f.read()
+        """
+        Retorna a chave pública tratando eventuais quebras de linha codificadas como '\\n'
+        no painel de Variáveis de Ambiente da Vercel.
+        """
+        if not self.SERVICENOW_PUBLIC_KEY_RAW.strip():
+            raise ValueError(
+                "A variável de ambiente SERVICENOW_PUBLIC_KEY_RAW não foi configurada ou está vazia."
+            )
+        return self.SERVICENOW_PUBLIC_KEY_RAW.replace("\\n", "\n")
 
     class Config:
         env_file = ".env"
