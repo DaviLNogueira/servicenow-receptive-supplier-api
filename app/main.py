@@ -9,12 +9,39 @@ from app.security import (
     verify_bearer_access_token
 )
 from app.config import settings
+import logging
+import traceback
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+
+# Instância do seu logger
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="API Receptiva do Fornecedor Externo",
     description="Endpoint receptivo para receber chamados e atualizações originados na ferramenta ServiceNow.",
     version="1.0.0"
 )
+
+
+# Interceptador Global de Erros 500
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    # Imprime a pilha de erros completa no terminal e nos Logs da Vercel
+    logger.error(f"Erro na rota {request.method} {request.url.path}: {str(exc)}")
+    logger.error(traceback.format_exc())
+
+    # Retorna o erro em formato JSON estruturado em vez do HTML padrão
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "status": 500,
+            "error_type": exc.__class__.__name__,
+            "message": "Erro interno no servidor.",
+            "detail": str(exc),
+            "path": request.url.path
+        }
+    )
 
 # -------------------------------------------------------------------
 # Modelos Pydantic para Autenticação
