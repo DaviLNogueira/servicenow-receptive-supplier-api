@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     # Conteúdo bruto da chave pública vindo da variável de ambiente na Vercel
-    SERVICENOW_PUBLIC_KEY_RAW: str = ""
+    SERVICENOW_PUBLIC_KEY_RAW: str = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyBTzWxy9QYG7J8U+JyzF\nOoAy+6vM1XydTV7jkivjFlMappetG+cXkSSSH4sURl9boYUSnV2WnhijWWsFoHRT\nhF/MDMesQEaj+BCqBXZGcaI2rFfGrpaoKqvXkyaT5KELx59dX17zRbDrm47mEuYy\nScrPEWq88OEdvXpRWhp/713yCItHUByw9gAjabxBz/0QhGOwf7deX3uPArmwqM1T\nlGcFnamvVLvIx/TIt25LyWFRJAMxcyJedVK3GGASoUO9Qcs/KCWvJbe2zUfeZICV\nXdHhw1XXmNWqSPe6GcpgrjJtaoiT5YtzvWf2uCtSk0NBa/hoYqq4+WGcSWvUR6f9\n3wIDAQAB\n-----END PUBLIC KEY-----"
 
     # Configurações para OAuth 2.0 JWT Bearer
     EXPECTED_ISSUER: str = "servicenow_client_id"
