@@ -7,28 +7,24 @@ from app.config import settings
 
 security_scheme = HTTPBearer()
 
-
 def validate_servicenow_jwt_assertion(assertion_jwt: str) -> dict:
     """
-    Fase 1: Valida o JWT autoassinado do ServiceNow utilizando a Chave Pública dele,
-    verificando a assinatura, iss, aud, exp e sub.
+    Valida APENAS a assinatura criptográfica do JWT do ServiceNow via Chave Pública.
+    Desativa as verificações de issuer (iss), audience (aud) e subject (sub).
     """
     try:
+        # options com verify_iss, verify_aud e verify_sub desativados
         payload = jwt.decode(
             assertion_jwt,
             settings.SERVICENOW_PUBLIC_KEY,
             algorithms=["RS256"],
-            issuer=settings.EXPECTED_ISSUER,
-            audience=settings.EXPECTED_AUDIENCE
+            options={
+                "verify_iss": False,
+                "verify_aud": False,
+                "verify_sub": False,
+                "verify_exp": True  # Mantém apenas a expiração ativa (se quiser desativar também, mude para False)
+            }
         )
-
-        # Validação manual da claim 'sub'
-        token_sub = payload.get("sub")
-        if settings.EXPECTED_SUB and token_sub != settings.EXPECTED_SUB:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Assertion JWT inválida: campo 'sub' ({token_sub}) não corresponde ao esparado."
-            )
 
         return payload
 
@@ -40,7 +36,7 @@ def validate_servicenow_jwt_assertion(assertion_jwt: str) -> dict:
     except PyJWTError as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Assertion JWT do ServiceNow inválida: {str(e)}"
+            detail=f"Assertion JWT do ServiceNow inválida (falha na assinatura): {str(e)}"
         )
 
 def create_access_token(data: dict) -> str:
