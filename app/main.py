@@ -13,16 +13,106 @@ import logging
 import traceback
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
+from collections import deque
+from datetime import datetime, timezone
+import json
+import jwt
+from fastapi import FastAPI, Request
+from starlette.middleware.base import BaseHTTPMiddleware
+from urllib.parse import parse_qs
+
 
 # Instância do seu logger
 logger = logging.getLogger(__name__)
 
+
+# 1. Buffer global em memória (armazena os últimos 100 registros)
+LOGS_BUFFER = deque(maxlen=100)
+
+
+
+class RequestLoggingMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        # Ignora chamadas para a própria rota de logs para não poluir o histórico
+        if request.url.path == "/api/v1/logs":
+            return await call_next(request)
+
+        method = request.method
+        url = str(request.url)
+        path = request.url.path
+        headers = dict(request.headers)
+
+        decoded_token = None
+
+        # 1. Tenta decodificar o JWT do Header Authorization (Bearer token)
+        auth_header = request.headers.get("authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            token = auth_header.split(" ")[1]
+            try:
+                decoded_token = jwt.decode(token, options={"verify_signature": False})
+            except Exception as exc:
+                decoded_token = f"Erro ao decodificar token do Header: {str(exc)}"
+
+        # 2. Lê o corpo da requisição
+        body_bytes = await request.body()
+        body_str = body_bytes.decode("utf-8", errors="ignore") if body_bytes else ""
+        body = None
+
+        # Tenta interpretar o body como JSON ou Form-Urlencoded
+        content_type = request.headers.get("content-type", "")
+        if "application/json" in content_type:
+            try:
+                body = json.loads(body_str) if body_str else None
+            except Exception:
+                body = body_str
+        elif "application/x-www-form-urlencoded" in content_type:
+            # Parse de parâmetros form-urlencoded (ex: grant_type=...&assertion=...)
+            parsed_form = parse_qs(body_str)
+            # Converte valores de lista para strings simples para facilidade de leitura
+            body = {k: v[0] if len(v) == 1 else v for k, v in parsed_form.items()}
+        else:
+            body = body_str if body_str else None
+
+        # 3. Se decoded_token ainda for None, busca por 'assertion' no body (ex: OAuth JWT Bearer)
+        if not decoded_token and isinstance(body, dict):
+            assertion_token = body.get("assertion")
+            if assertion_token:
+                try:
+                    decoded_token = jwt.decode(assertion_token, options={"verify_signature": False})
+                except Exception as exc:
+                    decoded_token = f"Erro ao decodificar assertion: {str(exc)}"
+
+        # Re-injeta a stream para que o FastAPI continue conseguindo ler Form(...) ou Body(...)
+        async def receive():
+            return {"type": "http.request", "body": body_bytes}
+
+        request = Request(request.scope, receive=receive)
+
+        # Monta a estrutura do log
+        log_entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "method": method,
+            "path": path,
+            "url": url,
+            "headers": headers,
+            "decoded_token": decoded_token,
+            "body": body,
+        }
+
+        # Adiciona o log no início do buffer (mais recente primeiro)
+        LOGS_BUFFER.appendleft(log_entry)
+
+        # Log no stdout
+        print(f"[LOGGED REQUEST] {json.dumps(log_entry, default=str, ensure_ascii=False)}")
+
+        return await call_next(request)
 app = FastAPI(
     title="API Receptiva do Fornecedor Externo",
     description="Endpoint receptivo para receber chamados e atualizações originados na ferramenta ServiceNow.",
     version="1.0.0"
 )
 
+app.add_middleware(RequestLoggingMiddleware)
 
 # Interceptador Global de Erros 500
 @app.exception_handler(Exception)
@@ -180,6 +270,18 @@ class ServiceNowUpdatePayload(BaseModel):
 # -------------------------------------------------------------------
 # Endpoint de Autenticação (Handshake OAuth 2.0 JWT Bearer)
 # -------------------------------------------------------------------
+
+
+# 5. Rota para consultar os logs registrados
+@app.get("/api/v1/logs")
+async def get_logs(limit: int = 50):
+    """Retorna os logs registrados do mais recente para o mais antigo."""
+    logs_list = list(LOGS_BUFFER)
+    return {
+        "total": len(logs_list),
+        "logs": logs_list[:limit],
+    }
+
 
 @app.post(
     "/api/v1/oauth/token",
