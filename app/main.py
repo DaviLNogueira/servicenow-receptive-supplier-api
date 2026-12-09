@@ -11,7 +11,7 @@ from app.security import (
 from app.config import settings
 import logging
 import traceback
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, status ,Path
 from fastapi.responses import JSONResponse
 from collections import deque
 from datetime import datetime, timezone
@@ -390,13 +390,59 @@ async def update_servicenow_record(
 
 
 
-@app.post(
-    "/api/v1/simular-erro",
-    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-    dependencies=[Depends(verify_bearer_access_token)],
-    summary="Simular erro fornecedor",
-    tags=["Integracao ServiceNow Receptiva"]
+
+# Mapeamento de mensagens padrão para os códigos suportados
+ERROR_MESSAGES = {
+    429: "Too Many Requests - Limite de requisições excedido.",
+    500: "Internal Server Error - Erro interno simulado no servidor.",
+    501: "Not Implemented - Funcionalidade não implementada.",
+    502: "Bad Gateway - Resposta inválida do servidor upstream.",
+    503: "Service Unavailable - Serviço temporariamente indisponível.",
+    504: "Gateway Timeout - Tempo limite esgotado ao aguardar resposta.",
+}
+
+@app.api_route(
+    "/api/v1/simular-erro/{code}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    summary="Simular erros HTTP 429 e 5XX",
+    tags=["Testes"]
 )
-async def simular_erro(
+async def simulate_http_error(
+    code: int = Path(
+        ...,
+        description="Código HTTP a ser simulado (429 ou 500-599)",
+        examples=[429, 500, 502, 503, 504]
+    )
 ):
-    raise RuntimeError("Simulação intencional de erro interno (500) para teste de monitoramento.")
+    """
+    Simula retornos de falha para testar políticas de Retry do ServiceNow:
+    - Aceita `429` (Too Many Requests) e qualquer código `5XX` (500 a 599).
+    - Aceita qualquer método HTTP (GET, POST, PATCH, etc.).
+    """
+    is_valid_5xx = 500 <= code <= 599
+    if code != 429 and not is_valid_5xx:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Código inválido para simulação. Informe 429 ou um código entre 500 e 599."
+        )
+
+    # Se for 500 e você quiser acionar o seu @app.exception_handler(Exception) com traceback:
+    if code == 500:
+        raise RuntimeError("Simulação intencional de erro 500 via exceção não tratada.")
+
+    headers = {}
+    # Para erro 429 (ou 503), envia o cabeçalho Retry-After padrão para clientes HTTP/ServiceNow
+    if code in (429, 503):
+        headers["Retry-After"] = "30"
+
+    message = ERROR_MESSAGES.get(code, f"Erro HTTP {code} simulado intencionalmente.")
+
+    return JSONResponse(
+        status_code=code,
+        headers=headers,
+        content={
+            "status": code,
+            "error": message,
+            "simulated": True
+        }
+    )
