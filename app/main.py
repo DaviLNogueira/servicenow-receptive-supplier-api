@@ -282,6 +282,14 @@ async def get_logs(limit: int = 50):
         "logs": logs_list[:limit],
     }
 
+from app.security import (
+    validate_client_credentials,
+    validate_servicenow_jwt_assertion,
+    create_access_token,
+    verify_bearer_access_token
+)
+
+# ...
 
 @app.post(
     "/api/v1/oauth/token",
@@ -292,33 +300,44 @@ async def get_logs(limit: int = 50):
 )
 async def issue_access_token(
     grant_type: str = Form(...),
-    assertion: str = Form(...)
+    assertion: str = Form(...),
+    client_id: str = Form(...),
+    client_secret: str = Form(...)
 ):
     """
     Handshake OAuth 2.0 JWT Bearer:
-    1. O ServiceNow envia a assertion (JWT) assinada com a chave privada dele.
-    2. A API valida o JWT utilizando a chave pública do ServiceNow.
+    1. Valida grant_type, client_id e client_secret.
+    2. Valida assinatura RS256, expiração (exp) e unicidade (jti) da assertion JWT.
     3. Retorna um Access Token de sessão para as próximas requisições.
     """
+
     if grant_type != "urn:ietf:params:oauth:grant-type:jwt-bearer":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="grant_type inválido. Esperado 'urn:ietf:params:oauth:grant-type:jwt-bearer'."
         )
 
-    # Valida a assinatura do JWT autoassinado do ServiceNow usando a Chave Pública
+    # 1. Valida client_id e client_secret do formulário
+    validate_client_credentials(client_id=client_id, client_secret=client_secret)
+
+    # 2. Valida assinatura da assertion JWT, expiração e jti
     jwt_claims = validate_servicenow_jwt_assertion(assertion)
 
-    # Gera o token de acesso de sessão
-    client_sub = jwt_claims.get("sub", "servicenow_user")
-    access_token = create_access_token(data={"sub": client_sub, "iss": "receptive_supplier_api"})
+    # 3. Gera o token de acesso usando 'sub' do JWT ou o 'client_id' como identificador
+    client_sub = jwt_claims.get("sub") or client_id
+    access_token = create_access_token(
+        data={
+            "sub": client_sub,
+            "iss": "receptive_supplier_api",
+            "assertion_jti": jwt_claims.get("jti")
+        }
+    )
 
     return TokenResponse(
         access_token=access_token,
         token_type="Bearer",
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
     )
-
 
 # -------------------------------------------------------------------
 # Endpoints Receptivos Protegidos por Token Bearer
