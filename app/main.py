@@ -387,3 +387,16 @@ async def update_servicenow_record(
         "state": payload.state,
         "authenticated_user": token_claims.get("sub")
     }
+
+
+
+@app.post(
+    "/api/v1/simular-erro",
+    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    dependencies=[Depends(verify_bearer_access_token)],
+    summary="Simular erro fornecedor",
+    tags=["Integracao ServiceNow Receptiva"]
+)
+async def simular_erro(
+):
+    raise RuntimeError("Simulação intencional de erro interno (500) para teste de monitoramento.")
